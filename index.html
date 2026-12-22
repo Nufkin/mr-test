@@ -28,7 +28,8 @@
   2. Look at the floor: a blue ring shows where the machine goes.<br>
   3. <b>Trigger / pinch</b> = place (again = move). <b>Grip</b> = rotate 15&deg;.<br>
   No ring? Run Space Setup on the Quest, or just pull the trigger: it places 1.5 m in front of you.<br>
-  Own model: <code>?model=machine.glb&amp;scale=1</code> (glTF units = metres).
+  Hands hide the machine when hand tracking is on: put the controllers down and pinch to place.<br>
+  Own model: <code>?model=machine.glb&amp;scale=1</code> (glTF units = metres). Debug: <code>?hands=show</code>.
   <div id="status"></div>
 </div>
 
@@ -37,6 +38,7 @@ import * as THREE from 'three';
 import { ARButton } from 'three/addons/webxr/ARButton.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
 
 const params = new URLSearchParams(location.search);
 const statusEl = document.getElementById('status');
@@ -160,6 +162,33 @@ for (let i = 0; i < 2; i++) {
   scene.add(c);
 }
 
+// --- hand occlusion -----------------------------------------------------
+// Tracked hand meshes drawn invisible (depth only): they hide the virtual
+// machine wherever a real hand is in front of it. Needs hand tracking
+// (put the controllers down). Add ?hands=show to see the hand meshes.
+const showHands = params.get('hands') === 'show';
+const occluderMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true });
+const handFactory = new XRHandModelFactory();
+const hands = [];
+for (let i = 0; i < 2; i++) {
+  const hand = renderer.xr.getHand(i);
+  hand.add(handFactory.createHandModel(hand, 'mesh'));
+  hand.renderOrder = -1;   // write depth before the machine is drawn
+  scene.add(hand);
+  hands.push(hand);
+}
+function makeHandsOccluders() {
+  if (showHands) return;
+  for (const hand of hands) {
+    hand.traverse((o) => {
+      if (o.isMesh && o.material !== occluderMat) {
+        o.material = occluderMat;
+        o.renderOrder = -1;
+      }
+    });
+  }
+}
+
 // switch between desktop preview and AR
 renderer.xr.addEventListener('sessionstart', () => {
   machine.visible = false;
@@ -178,7 +207,7 @@ renderer.xr.addEventListener('sessionend', () => {
 // --- AR session ---------------------------------------------------------
 document.body.appendChild(ARButton.createButton(renderer, {
   requiredFeatures: ['hit-test'],
-  optionalFeatures: ['local-floor']
+  optionalFeatures: ['local-floor', 'hand-tracking']
 }));
 
 renderer.setAnimationLoop((t, frame) => {
@@ -206,6 +235,8 @@ renderer.setAnimationLoop((t, frame) => {
       }
     }
   }
+
+  makeHandsOccluders();   // hand meshes load async; swap their material once they appear
 
   // pulse the "next step" part, like a training highlight
   if (knob) knob.material.emissiveIntensity = 0.6 + 0.6 * Math.sin(t * 0.006);
