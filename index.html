@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MR machine test</title>
+<meta name="claude:search" content="A 3D test page showing a full-size washing machine model on a floor grid. On a computer you drag to rotate and scroll to zoom; on a headset or Android phone a Start AR button places the machine in your real room at 1:1 scale. It is a WebXR mixed-reality prototype for machine training, built with three.js.">
+
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #111; color: #eee; }
+  #info { position: absolute; top: 12px; left: 12px; right: 12px; padding: 12px 14px;
+          background: rgba(0,0,0,.65); border-radius: 10px; line-height: 1.45; font-size: 15px; }
+  #info b { color: #6cf; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="info">
+  <b>MR machine test</b><br>
+  <b>On a PC:</b> drag to rotate, scroll to zoom. Grid squares are 10 cm.<br>
+  <b>On Quest / Android:</b><br>
+  1. Press <b>START AR</b> below.<br>
+  2. Look at the floor: a blue ring shows where the machine goes.<br>
+  3. <b>Trigger / pinch</b> = place (again = move). <b>Grip</b> = rotate 15&deg;.<br>
+  No ring? Run Space Setup on the Quest, or just pull the trigger: it places 1.5 m in front of you.<br>
+  Own model: <code>?model=machine.glb&amp;scale=1</code> (glTF units = metres).
+  <div id="status"></div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { ARButton } from 'three/addons/webxr/ARButton.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const params = new URLSearchParams(location.search);
+const statusEl = document.getElementById('status');
+const say = (msg) => { statusEl.textContent = msg; console.log(msg); };
+
+// --- renderer / scene ---------------------------------------------------
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');   // y = 0 is the floor
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.01, 50);
+camera.position.set(1.4, 1.3, 1.8);
+
+// Desktop preview: orbit with the mouse, a floor grid for scale (1 square = 10 cm)
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.45, 0);
+controls.update();
+const grid = new THREE.GridHelper(4, 40, 0x557799, 0x334455);
+scene.add(grid);
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x666666, 2.5));
+const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+sun.position.set(1, 3, 2);
+scene.add(sun);
+
+// --- the machine: procedural washer at real size (60 x 60 x 85 cm) ------
+const machine = new THREE.Group();
+scene.add(machine);   // visible at the origin in desktop preview; hidden in AR until placed
+let knob = null;   // the "current training step" part, pulses
+
+function buildWasher() {
+  const g = new THREE.Group();
+  const W = 0.60, D = 0.60, H = 0.85;
+  const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.4 });
+  const grey  = new THREE.MeshStandardMaterial({ color: 0x8a8f96, roughness: 0.5 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0x223344, roughness: 0.1, metalness: 0.2,
+                                                 transparent: true, opacity: 0.75 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(W, H, D), white);
+  body.position.y = H / 2;
+  g.add(body);
+
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(W * 0.96, 0.12, 0.02), grey);
+  panel.position.set(0, H - 0.08, D / 2 + 0.01);
+  g.add(panel);
+
+  const knobMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x0077ff, emissiveIntensity: 0 });
+  knob = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 32), knobMat);
+  knob.rotation.x = Math.PI / 2;
+  knob.position.set(0.18, H - 0.08, D / 2 + 0.035);
+  g.add(knob);
+
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.025, 16, 48), grey);
+  ring.position.set(0, 0.42, D / 2 + 0.015);
+  g.add(ring);
+
+  const door = new THREE.Mesh(new THREE.CircleGeometry(0.16, 48), glass);
+  door.position.set(0, 0.42, D / 2 + 0.012);
+  g.add(door);
+  return g;   // front of the machine faces +Z
+}
+machine.add(buildWasher());
+
+// Optional: load your own GLB instead (e.g. exported from Blender / CAD)
+const modelUrl = params.get('model');
+if (modelUrl) {
+  say('Loading ' + modelUrl + ' ...');
+  new GLTFLoader().load(modelUrl, (gltf) => {
+    const m = gltf.scene;
+    m.scale.setScalar(parseFloat(params.get('scale') || '1'));
+    m.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(m);
+    m.position.x -= (box.min.x + box.max.x) / 2;   // centre on X/Z
+    m.position.z -= (box.min.z + box.max.z) / 2;
+    m.position.y -= box.min.y;                      // stand on the floor
+    machine.clear();
+    machine.add(m);
+    knob = null;
+    const s = box.getSize(new THREE.Vector3());
+    say(`Loaded ${modelUrl}: ${s.x.toFixed(2)} x ${s.y.toFixed(2)} x ${s.z.toFixed(2)} m`);
+  }, undefined, (e) => say('Model load failed, using the washer. ' + e));
+}
+
+// --- placement reticle (hit-test against the room) ----------------------
+const reticle = new THREE.Mesh(
+  new THREE.RingGeometry(0.12, 0.15, 32).rotateX(-Math.PI / 2),
+  new THREE.MeshBasicMaterial({ color: 0x33aaff })
+);
+reticle.matrixAutoUpdate = false;
+reticle.visible = false;
+scene.add(reticle);
+
+let hitTestSource = null;
+let hitTestRequested = false;
+
+function place() {
+  const xrCam = renderer.xr.getCamera();
+  const camPos = new THREE.Vector3();
+  xrCam.getWorldPosition(camPos);
+
+  if (reticle.visible) {
+    machine.position.setFromMatrixPosition(reticle.matrix);
+  } else {
+    // fallback: 1.5 m in front of the user, on the floor
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(xrCam.quaternion);
+    fwd.y = 0;
+    fwd.normalize();
+    machine.position.set(camPos.x + fwd.x * 1.5, 0, camPos.z + fwd.z * 1.5);
+  }
+  machine.lookAt(camPos.x, machine.position.y, camPos.z);   // front faces the user
+  machine.visible = true;
+}
+
+for (let i = 0; i < 2; i++) {
+  const c = renderer.xr.getController(i);
+  c.addEventListener('select', place);
+  c.addEventListener('squeezestart', () => { if (machine.visible) machine.rotation.y += Math.PI / 12; });
+  scene.add(c);
+}
+
+// switch between desktop preview and AR
+renderer.xr.addEventListener('sessionstart', () => {
+  machine.visible = false;
+  grid.visible = false;
+  controls.enabled = false;
+});
+renderer.xr.addEventListener('sessionend', () => {
+  machine.position.set(0, 0, 0);
+  machine.rotation.set(0, 0, 0);
+  machine.visible = true;
+  grid.visible = true;
+  controls.enabled = true;
+  reticle.visible = false;
+});
+
+// --- AR session ---------------------------------------------------------
+document.body.appendChild(ARButton.createButton(renderer, {
+  requiredFeatures: ['hit-test'],
+  optionalFeatures: ['local-floor']
+}));
+
+renderer.setAnimationLoop((t, frame) => {
+  if (frame) {
+    const session = renderer.xr.getSession();
+    const refSpace = renderer.xr.getReferenceSpace();
+
+    if (!hitTestRequested) {
+      session.requestReferenceSpace('viewer')
+        .then((vs) => session.requestHitTestSource({ space: vs }))
+        .then((src) => { hitTestSource = src; })
+        .catch((e) => say('Hit-test unavailable, using fallback placement. ' + e));
+      session.addEventListener('end', () => { hitTestRequested = false; hitTestSource = null; });
+      hitTestRequested = true;
+    }
+
+    if (hitTestSource) {
+      const results = frame.getHitTestResults(hitTestSource);
+      if (results.length) {
+        const pose = results[0].getPose(refSpace);
+        reticle.visible = true;
+        reticle.matrix.fromArray(pose.transform.matrix);
+      } else {
+        reticle.visible = false;
+      }
+    }
+  }
+
+  // pulse the "next step" part, like a training highlight
+  if (knob) knob.material.emissiveIntensity = 0.6 + 0.6 * Math.sin(t * 0.006);
+
+  renderer.render(scene, camera);
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
