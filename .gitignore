@@ -1,2 +1,8 @@
 # raw source models stay local
 *.fbx
+*.FBX
+*.max
+*.obj
+*.mtl
+models/CoffeeMachine/
+models/washer/

@@ -30,8 +30,10 @@
   No ring? Run Space Setup on the Quest, or just pull the trigger: it places 1.5 m in front of you.<br>
   Hands hide the machine when hand tracking is on: put the controllers down and pinch to place.<br>
   <b>Knob</b> (pulsing blue): touch it with a fingertip, point + trigger/pinch, or click it on a PC = start / stop.<br>
-  Real model: <a href="?model=models/washer/washer.glb" style="color:#6cf">?model=models/washer/washer.glb</a>
-  (the button is the node named <code>button_main</code>, or <code>?button=name</code>). Debug: <code>?hands=show</code>.
+  Coffee machine: <a href="?model=models/coffee/coffee.glb" style="color:#6cf">?model=models/coffee/coffee.glb</a>
+  &mdash; touch the screen to make a cappuccino. Tip: in AR, aim the ring at a real table.<br>
+  Own models: the pressable part is the node <code>button_main</code> (or <code>?button=name</code>);
+  nodes named <code>show_when_running&hellip;</code> appear only while running. Debug: <code>?hands=show</code>.
   <div id="status"></div>
 </div>
 
@@ -41,6 +43,7 @@ import { ARButton } from 'three/addons/webxr/ARButton.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { XRHandModelFactory } from 'three/addons/webxr/XRHandModelFactory.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const params = new URLSearchParams(location.search);
 const statusEl = document.getElementById('status');
@@ -66,6 +69,8 @@ const grid = new THREE.GridHelper(4, 40, 0x557799, 0x334455);
 scene.add(grid);
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x666666, 2.5));
+// soft studio reflections, so chrome and glossy plastic don't render black
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 const sun = new THREE.DirectionalLight(0xffffff, 1.5);
 sun.position.set(1, 3, 2);
 scene.add(sun);
@@ -76,6 +81,7 @@ scene.add(machine);   // visible at the origin in desktop preview; hidden in AR 
 let knob = null;   // the "current training step" part, pulses
 let drum = null;   // spins while the machine is running
 let running = false;
+let showWhenRunning = [];   // model parts named show_when_running* appear only while running
 
 function buildWasher() {
   const g = new THREE.Group();
@@ -137,6 +143,14 @@ if (modelUrl) {
     machine.add(m);
     knob = null;
     drum = null;
+    showWhenRunning = [];
+    m.traverse((o) => { if (o.name.startsWith('show_when_running')) showWhenRunning.push(o); });
+    // frame the model in the desktop preview, whatever its size
+    const sz = box.getSize(new THREE.Vector3());
+    const r = Math.max(sz.x, sz.y, sz.z);
+    controls.target.set(0, sz.y / 2, 0);
+    camera.position.set(r * 1.4, sz.y / 2 + r * 0.9, r * 2.0);
+    controls.update();
     // the pressable part: a node named "button_main" (or ?button=<node name>)
     const btn = m.getObjectByName(params.get('button') || 'button_main');
     if (btn) {
@@ -189,6 +203,7 @@ function place() {
 const raycaster = new THREE.Raycaster();
 const rayRot = new THREE.Matrix4();
 function toggleRunning() { running = !running; }
+window.__mr = { get knob() { return knob; }, get running() { return running; }, camera, machine, THREE };
 
 function rayHitsKnob(origin, dir) {
   if (!knob || !machine.visible) return false;
@@ -328,6 +343,7 @@ renderer.setAnimationLoop((t, frame) => {
     }
   }
   if (drum && running) drum.rotation.z -= 0.12;
+  for (const o of showWhenRunning) o.visible = running;
 
   renderer.render(scene, camera);
 });
